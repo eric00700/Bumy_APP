@@ -1,6 +1,6 @@
 // Sangbum App 서비스 워커: 앱을 한 번 열면 오프라인에서도 화면이 열리게 합니다.
 // 앱 파일을 수정해 다시 올린 뒤에는 아래 버전 숫자를 올리면 폰에 새 버전이 반영됩니다.
-const C = 'sangbum-v3';
+const C = 'sangbum-v4';
 const SHELL = ['./', 'index.html', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(C).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));

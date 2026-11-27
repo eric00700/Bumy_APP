@@ -113,6 +113,7 @@ body:not([data-page="game"]) #app{padding-bottom:28px}
 .amt{font:700 20px var(--num);color:var(--acc);white-space:nowrap}
 .linkbtn{display:block;padding:12px 14px;border:1px solid var(--line);border-radius:12px;background:var(--chip);color:var(--ink);text-decoration:none;font-size:13.5px}
 #t9 .seg{margin-bottom:12px}
+.camwrap{position:relative;margin-top:10px;border-radius:14px;overflow:hidden;border:1px solid var(--line)}.camwrap video{width:100%;display:block;border:0;border-radius:0}.camwrap canvas{position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none}
 </style>
 </head>
 <body data-page="home">
@@ -265,7 +266,8 @@ body:not([data-page="game"]) #app{padding-bottom:28px}
  <div class="card"><div class="seg" id="foodSeg"><button data-c="ja" class="on2">일본 음식</button><button data-c="th">태국 음식</button><button data-c="zh">중국 음식</button><button data-c="vi">베트남 음식</button></div><h2 id="mTitle">일본 음식 메뉴판 번역</h2>
   <p class="note">메뉴판 사진을 찍거나 올리면 글자를 읽어 한국어로 바꿔 줍니다. 번역은 사진 위에 덮어 보여 주고, 아래 목록에는 원문 아래에 한국어와 원화 가격을 표시합니다.</p>
   <div class="row"><label style="width:100%">메뉴판 사진<input type="file" id="mFile" accept="image/*" capture="environment"></label></div>
-  <div class="row"><button class="p" id="mCam">지금 카메라 화면 번역</button></div>
+  <div class="camwrap" id="mCamWrap" style="display:none"><video id="mVid" playsinline muted></video><canvas id="mOv"></canvas></div>
+  <div class="row"><button class="p" id="mCamBtn">카메라 켜기</button><button id="mLiveBtn">실시간 번역 끔</button><button id="mShotBtn">정지 사진으로 번역</button></div>
   <label style="margin-top:10px"><span id="m_rateL">환율 (100엔당 원, 직접 확인해서 입력)</span><input id="m_rate" inputmode="decimal" value="900"></label>
   <div class="status" id="mSt">사진을 선택하세요</div>
  </div>
@@ -284,13 +286,14 @@ body:not([data-page="game"]) #app{padding-bottom:28px}
   <div class="cvp flip" id="cvTop"></div>
   <div class="cvbar" style="flex-direction:column;align-items:stretch;gap:6px">
    <button class="p" id="cv_go" style="min-height:50px;font-size:16px">대화 시작</button>
-   <label style="display:flex;align-items:center;justify-content:center;gap:8px;color:var(--ink)">상대 언어 <select id="cv_lang" style="width:auto;margin:0"><option value="ja">일본어</option><option value="en">영어</option><option value="zh">중국어</option><option value="vi">베트남어</option></select></label>
+   <div style="display:flex;gap:12px;justify-content:center;flex-wrap:wrap;align-items:center"><label style="display:flex;align-items:center;gap:6px;color:var(--ink)">상대 언어 <select id="cv_lang" style="width:auto;margin:0"><option value="ja">일본어</option><option value="en">영어</option><option value="zh">중국어</option><option value="vi">베트남어</option></select></label><label style="display:flex;align-items:center;gap:6px;color:var(--ink)">듣기 <select id="cv_mode" style="width:auto;margin:0"><option value="auto">자동 인식</option><option value="alt">번갈아 말하기</option></select></label></div>
    <div style="display:flex;gap:8px;align-items:center;justify-content:space-between;flex-wrap:wrap">
     <label><input type="checkbox" id="cv_tts">번역 음성 재생</label>
     <button id="cv_flip" class="on">위쪽 뒤집기 켬</button>
     <button id="cv_clr">지우기</button>
    </div>
    <div id="cv_eng">시작하면 사용할 음성 인식·번역 방식이 표시됩니다</div>
+   <details><summary class="note">자동 인식 정확도 높이기 (Google API 키, 선택)</summary><label style="margin-top:6px">API 키<input id="cv_key" type="password" autocomplete="off"></label><div class="row" style="margin-top:6px"><button id="cv_keySave">저장</button></div><p class="note">키를 넣으면 말하는 언어를 스스로 구분하고 번역이 더 자연스러워집니다. 키는 이 폰에만 저장됩니다.</p></details>
   </div>
   <div class="cvp" id="cvBot"></div>
  </div>
@@ -420,9 +423,14 @@ function shot(){
  const v=$('vid'),c=$('snap');c.width=v.videoWidth;c.height=v.videoHeight;c.getContext('2d').drawImage(v,0,0);return ocr(c);
 }
 const WK={};
-async function getWorker(lang='jpn+eng'){
- if(!WK[lang])WK[lang]=await Tesseract.createWorker(lang,1,{logger:m=>{if(m.status&&!AUTO.on)$('st').textContent='인식 중: '+m.status+' '+Math.round((m.progress||0)*100)+'%'}});
- return WK[lang];
+async function getWorker(lang='jpn+eng',fast=false,log){
+ const k=lang+(fast?'|f':'');
+ if(!WK[k]){
+  const o={logger:m=>{if(log)log(m);else if(m.status&&!AUTO.on)$('st').textContent='인식 중: '+m.status+' '+Math.round((m.progress||0)*100)+'%'}};
+  if(fast)o.langPath='https://tessdata.projectnaptha.com/4.0.0_fast';
+  WK[k]=Tesseract.createWorker(lang,1,o).catch(e=>{delete WK[k];throw e});
+ }
+ return WK[k];
 }
 async function ocr(canvas){
  if(busy)return;busy=true;
@@ -794,58 +802,121 @@ const mkDictVi=G=>{
 const ykSet=new Set(Object.values(YKG).flatMap(a=>a.map(r=>r[0])));
 const JG=Object.assign({'일반 일식 메뉴':Object.entries(MENUD).filter(([k])=>!ykSet.has(k))},YKG);
 const FOOD={
- ja:{name:'일본 음식',ocr:'jpn+eng',src:'ja',script:/[\u3040-\u30ff\u4e00-\u9fff]|\d{3}/,dict:koMenu,cur:'엔',rate:900,per:100,price:/[¥￥]\s*([\d,]{2,6})|([\d,]{2,6})\s*円/,guide:JG},
- th:{name:'태국 음식',ocr:'tha+eng',src:'th',script:/[\u0e00-\u0e7f]|\d{2,}/,dict:mkDict(THG),cur:'바트',rate:40,per:1,price:/฿\s*([\d,]{2,5})|([\d,]{2,5})\s*(?:บาท|฿|THB)/,guide:THG},
- zh:{name:'중국 음식',ocr:'chi_sim+eng',src:'zh-CN',script:/[\u4e00-\u9fff]|\d{2,}/,dict:mkDict(ZHG),cur:'위안',rate:190,per:1,price:/[¥￥]\s*([\d,]{1,5})|([\d,]{1,5})\s*(?:元|块|圆|RMB)/,guide:ZHG},
-  vi:{name:'베트남 음식',ocr:'vie+eng',src:'vi',script:/[A-Za-z\u00C0-\u1EF9]{3,}|\d{3}/,dict:mkDictVi(VIG),cur:'동',rate:550,per:10000,price:/(\d{1,3}(?:[.,]\d{3})+|\d{2,6})\s*(?:đ|₫|VND|vnd|đồng)|\b(\d{2,3})\s*[kK]\b/,amt:m=>m[1]?parseInt(m[1].replace(/[.,]/g,''),10):parseInt(m[2],10)*1000,guide:VIG}};
+ ja:{name:'일본 음식',ocr:'jpn',src:'ja',script:/[\u3040-\u30ff\u4e00-\u9fff]|\d{3}/,dict:koMenu,cur:'엔',rate:900,per:100,price:/[¥￥]\s*([\d,]{2,6})|([\d,]{2,6})\s*円/,guide:JG},
+ th:{name:'태국 음식',ocr:'tha',src:'th',script:/[\u0e00-\u0e7f]|\d{2,}/,dict:mkDict(THG),cur:'바트',rate:40,per:1,price:/฿\s*([\d,]{2,5})|([\d,]{2,5})\s*(?:บาท|฿|THB)/,guide:THG},
+ zh:{name:'중국 음식',ocr:'chi_sim',src:'zh-CN',script:/[\u4e00-\u9fff]|\d{2,}/,dict:mkDict(ZHG),cur:'위안',rate:190,per:1,price:/[¥￥]\s*([\d,]{1,5})|([\d,]{1,5})\s*(?:元|块|圆|RMB)/,guide:ZHG},
+  vi:{name:'베트남 음식',ocr:'vie',src:'vi',script:/[A-Za-z\u00C0-\u1EF9]{3,}|\d{3}/,dict:mkDictVi(VIG),cur:'동',rate:550,per:10000,price:/(\d{1,3}(?:[.,]\d{3})+|\d{2,6})\s*(?:đ|₫|VND|vnd|đồng)|\b(\d{2,3})\s*[kK]\b/,amt:m=>m[1]?parseInt(m[1].replace(/[.,]/g,''),10):parseInt(m[2],10)*1000,guide:VIG}};
 let FC='ja',mOrig=null,mItems=[],mShow=true;
+const M={stream:null,live:false,busy:false,sig:null,items:[],w:1,h:1,cache:{}};
+const mWorker=()=>getWorker(FOOD[FC].ocr,true,m=>{if(m.status)$('mSt').textContent='인식 엔진 준비: '+m.status+' '+Math.round((m.progress||0)*100)+'%'});
+async function foodWarm(){
+ if(typeof Tesseract==='undefined'){$('mSt').textContent='인식 엔진을 불러오지 못했습니다. 인터넷 연결을 확인하세요';return}
+ $('mSt').textContent='인식 엔진 준비 중입니다 (처음 한 번만 오래 걸립니다. Wi-Fi 권장)';
+ try{await mWorker();if(!M.live&&!M.busy)$('mSt').textContent='준비 완료 · 카메라를 켜거나 사진을 선택하세요'}catch(e){$('mSt').textContent='엔진 준비 실패: '+e.message}
+}
 function foodSet(c){
  FC=c;const cfg=FOOD[c];
  document.querySelectorAll('#foodSeg button').forEach(b=>b.classList.toggle('on2',b.dataset.c===c));
  $('mTitle').textContent=cfg.name+' 메뉴판 번역';$('ykTitle').textContent=cfg.name+' 용어 도움말';
  $('m_rateL').textContent='환율 ('+cfg.per+cfg.cur+'당 원, 직접 확인해서 입력)';$('m_rate').value=cfg.rate;
  $('ykBox').innerHTML=Object.entries(cfg.guide).map(([k,v],i)=>`<details${i===0?' open':''}><summary style="font-weight:700">${k} <span class="note">(${v.length})</span></summary><table>${v.map(r=>`<tr><td>${r[0]}</td><td style="color:var(--ink)">${r[1]}</td></tr>`).join('')}</table></details>`).join('');
- $('mCard').style.display='none';mOrig=null;mItems=[];$('mList').innerHTML='번역 결과가 여기에 표시됩니다.';$('mSt').textContent='사진을 선택하세요';
+ $('mCard').style.display='none';mOrig=null;mItems=[];M.items=[];M.sig=null;mOv();$('mList').innerHTML='번역 결과가 여기에 표시됩니다.';
+ foodWarm();
 }
 document.querySelectorAll('#foodSeg button').forEach(b=>b.onclick=()=>foodSet(b.dataset.c));
-function mDraw(){
- const c=$('mView');if(!mOrig)return;c.width=mOrig.width;c.height=mOrig.height;
- const x=c.getContext('2d');x.drawImage(mOrig,0,0);if(!mShow)return;
- mItems.forEach(it=>{
-  const{x0,y0,x1,y1}=it.b,w=x1-x0,h=y1-y0,t=it.ko+(it.won?' (약 '+it.won.toLocaleString('ko-KR')+'원)':'');
-  let fs=Math.max(10,h*.8);x.font='700 '+fs+'px "Noto Sans KR",sans-serif';
-  while(x.measureText(t).width>w+40&&fs>9){fs-=1;x.font='700 '+fs+'px "Noto Sans KR",sans-serif'}
+function drawItems(x,items,sx,sy){
+ items.forEach(it=>{
+  const b=it.b,x0=b.x0*sx,y0=b.y0*sy,w=(b.x1-b.x0)*sx,h=(b.y1-b.y0)*sy,t=it.ko+(it.won?' (약 '+it.won.toLocaleString('ko-KR')+'원)':'');
+  let fs=Math.max(11,h*.8);x.font='700 '+fs+'px "Noto Sans KR",sans-serif';
+  while(x.measureText(t).width>w+40&&fs>10){fs-=1;x.font='700 '+fs+'px "Noto Sans KR",sans-serif'}
   x.fillStyle='rgba(10,14,32,.88)';x.fillRect(x0-3,y0-2,Math.max(w,x.measureText(t).width)+8,h+4);
   x.fillStyle='#fff';x.textBaseline='middle';x.fillText(t,x0,y0+h/2);
  });
 }
+function mDraw(){const c=$('mView');if(!mOrig)return;c.width=mOrig.width;c.height=mOrig.height;const x=c.getContext('2d');x.drawImage(mOrig,0,0);if(mShow)drawItems(x,mItems,1,1)}
+function mOv(){const v=$('mVid'),c=$('mOv');c.width=v.clientWidth||1;c.height=v.clientHeight||1;const x=c.getContext('2d');x.clearRect(0,0,c.width,c.height);if(M.items.length)drawItems(x,M.items,c.width/M.w,c.height/M.h)}
+const mLines=(r,cfg)=>(r.data.lines||(r.data.blocks||[]).flatMap(b=>(b.paragraphs||[]).flatMap(p=>p.lines||[]))).filter(l=>l.text&&l.confidence>35&&cfg.script.test(l.text));
+const mClean=l=>l.text.replace(/(?<=[\u3040-\u30ff\u4e00-\u9fff])\s+(?=[\u3040-\u30ff\u4e00-\u9fff])/g,'').trim();
+async function mTrans(ja,cfg){ // 같은 줄은 다시 번역하지 않습니다(속도)
+ const k=t=>FC+'|'+t,miss=[...new Set(ja.filter(t=>!(k(t) in M.cache)))];
+ if(miss.length){const ko=await translate(miss,cfg.dict,cfg.src);miss.forEach((t,i)=>{M.cache[k(t)]=ko[i]})}
+ return ja.map(t=>M.cache[k(t)]);
+}
+function mBuild(L,ja,ko,cfg,rate){
+ return L.map((l,i)=>{const m=ja[i].match(cfg.price),amt=m?(cfg.amt?cfg.amt(m):parseInt((m[1]||m[2]).replace(/,/g,''),10)):null;
+  return{b:l.bbox,ja:ja[i],ko:ko[i],yen:amt,won:amt?Math.round(amt*rate/cfg.per/10)*10:null}});
+}
+async function mRecognize(c){
+ const wk=await mWorker();if(wk._p!=='11'){try{await wk.setParameters({tessedit_pageseg_mode:'11'});wk._p='11'}catch(e){}}
+ return wk.recognize(c);
+}
+/* 사진 한 장을 자세히 번역 */
 async function mRun(src){
  const cfg=FOOD[FC];
- if(busy){$('mSt').textContent='다른 인식이 진행 중입니다. 잠시 후 다시 시도하세요';return}
- busy=true;
+ while(M.busy)await sleep(100);
+ M.busy=true;
  try{
   if(typeof Tesseract==='undefined')throw new Error('OCR 라이브러리를 불러오지 못했습니다. 인터넷 연결을 확인하세요');
-  const sc=Math.min(1,1600/src.width),w=document.createElement('canvas');w.width=Math.round(src.width*sc);w.height=Math.round(src.height*sc);
+  const sc=Math.min(1,1280/src.width),w=document.createElement('canvas');w.width=Math.round(src.width*sc);w.height=Math.round(src.height*sc);
   w.getContext('2d').drawImage(src,0,0,w.width,w.height);
-  $('mSt').textContent='글자를 읽는 중입니다 (처음 쓰는 언어는 데이터를 받느라 오래 걸립니다)';
-  const r=await (await getWorker(cfg.ocr)).recognize(w);
-  const L=(r.data.lines||(r.data.blocks||[]).flatMap(b=>(b.paragraphs||[]).flatMap(p=>p.lines||[]))).filter(l=>l.text&&l.confidence>35&&cfg.script.test(l.text));
-  if(!L.length){$('mSt').textContent='읽은 글자가 없습니다. 더 가까이서 밝게 찍어 보세요';busy=false;return}
-  const ja=L.map(l=>l.text.replace(/(?<=[\u3040-\u30ff\u4e00-\u9fff])\s+(?=[\u3040-\u30ff\u4e00-\u9fff])/g,'').trim());
-  $('mSt').textContent='번역 중입니다';
-  const ko=await translate(ja,cfg.dict,cfg.src),rate=parseFloat($('m_rate').value)||cfg.rate;
-  mItems=L.map((l,i)=>{const m=ja[i].match(cfg.price),amt=m?(cfg.amt?cfg.amt(m):parseInt((m[1]||m[2]).replace(/,/g,''),10)):null;
-   return{b:l.bbox,ja:ja[i],ko:ko[i],yen:amt,won:amt?Math.round(amt*rate/cfg.per/10)*10:null}});
+  const t0=performance.now();$('mSt').textContent='글자를 읽는 중입니다…';
+  const r=await mRecognize(w),L=mLines(r,cfg);
+  if(!L.length){$('mSt').textContent='읽은 글자가 없습니다. 더 가까이서 밝게 찍어 보세요';M.busy=false;return}
+  const ja=L.map(mClean);$('mSt').textContent='번역 중입니다…';
+  const ko=await mTrans(ja,cfg),rate=parseFloat($('m_rate').value)||cfg.rate;
+  mItems=mBuild(L,ja,ko,cfg,rate);
   mOrig=w;mShow=true;$('mToggle').textContent='원본 보기';$('mCard').style.display='block';mDraw();
   $('mList').innerHTML=mItems.map(it=>`<div class="tr"><div class="ja">${esc(it.ja)}</div><div class="ko">${esc(it.ko)}</div>${it.won?`<div class="note">${it.yen.toLocaleString('ko-KR')}${cfg.cur} ≈ ${it.won.toLocaleString('ko-KR')}원 (환율 ${cfg.per}${cfg.cur}당 ${rate}원)</div>`:''}</div>`).join('');
-  $('mSt').textContent='완료: '+mItems.length+'줄을 읽었습니다 (신뢰도 '+Math.round(r.data.confidence)+'%)';
+  $('mSt').textContent='완료: '+mItems.length+'줄 · '+((performance.now()-t0)/1000).toFixed(1)+'초';
  }catch(e){$('mSt').textContent='오류: '+e.message}
- busy=false;
+ M.busy=false;
 }
 $('mFile').onchange=e=>{const f=e.target.files[0];if(!f)return;const im=new Image();im.onload=()=>{const c=document.createElement('canvas');c.width=im.naturalWidth;c.height=im.naturalHeight;c.getContext('2d').drawImage(im,0,0);mRun(c)};im.src=URL.createObjectURL(f)};
-$('mCam').onclick=()=>{const v=$('vid');if(!stream||!v.videoWidth){$('mSt').textContent='카메라를 먼저 켜 주세요(게임 > 촬영). 또는 위에서 사진을 선택하세요';return}
- const c=document.createElement('canvas');c.width=v.videoWidth;c.height=v.videoHeight;c.getContext('2d').drawImage(v,0,0);mRun(c)};
 $('mToggle').onclick=()=>{mShow=!mShow;$('mToggle').textContent=mShow?'원본 보기':'번역 덮어쓰기';mDraw()};
+
+/* 음식점 전용 카메라 (게임 카메라와 따로 켜고 끕니다) + 실시간 번역 */
+const mSig=c=>{const t=document.createElement('canvas');t.width=24;t.height=16;const x=t.getContext('2d');x.drawImage(c,0,0,24,16);const d=x.getImageData(0,0,24,16).data,s=[];for(let i=0;i<d.length;i+=4)s.push((d[i]+d[i+1]+d[i+2])/3);return s};
+const mDiff=(a,b)=>{if(!a||!b)return 99;let t=0;for(let i=0;i<a.length;i++)t+=Math.abs(a[i]-b[i]);return t/a.length};
+async function mCamStart(){
+ if(M.stream)return;
+ try{M.stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment',width:{ideal:1280}}})}
+ catch(e){$('mSt').textContent='카메라를 열 수 없습니다: '+e.message;return}
+ const v=$('mVid');v.srcObject=M.stream;await v.play();$('mCamWrap').style.display='block';$('mCamBtn').textContent='카메라 끄기';foodWarm();
+}
+function mCamStop(){
+ M.live=false;if(M.stream){M.stream.getTracks().forEach(t=>t.stop());M.stream=null}
+ $('mCamWrap').style.display='none';$('mCamBtn').textContent='카메라 켜기';$('mLiveBtn').textContent='실시간 번역 끔';$('mLiveBtn').classList.remove('on');M.items=[];M.sig=null;
+}
+$('mCamBtn').onclick=()=>M.stream?mCamStop():mCamStart();
+$('mLiveBtn').onclick=async()=>{
+ if(M.live){M.live=false;$('mLiveBtn').textContent='실시간 번역 끔';$('mLiveBtn').classList.remove('on');M.items=[];mOv();return}
+ await mCamStart();if(!M.stream)return;
+ M.live=true;M.sig=null;$('mLiveBtn').textContent='실시간 번역 켬';$('mLiveBtn').classList.add('on');mLive();
+};
+async function mLive(){
+ while(M.live&&M.stream){
+  const v=$('mVid');
+  if(v.videoWidth&&!M.busy){
+   const sc=Math.min(1,800/v.videoWidth),c=document.createElement('canvas');c.width=Math.round(v.videoWidth*sc);c.height=Math.round(v.videoHeight*sc);c.getContext('2d').drawImage(v,0,0,c.width,c.height);
+   const sg=mSig(c);
+   if(mDiff(sg,M.sig)>5){ // 화면이 바뀌었을 때만 다시 읽어서 빠르고 안 깜빡입니다
+    M.busy=true;M.sig=sg;
+    try{
+     const cfg=FOOD[FC],t0=performance.now(),r=await mRecognize(c),L=mLines(r,cfg),ja=L.map(mClean),ko=await mTrans(ja,cfg),rate=parseFloat($('m_rate').value)||cfg.rate;
+     if(M.live){M.items=mBuild(L,ja,ko,cfg,rate);M.w=c.width;M.h=c.height;mOv();
+      $('mSt').textContent='실시간 번역 중 · '+L.length+'줄 · '+((performance.now()-t0)/1000).toFixed(1)+'초 (카메라를 멈추면 번역이 고정됩니다)'}
+    }catch(e){$('mSt').textContent='오류: '+e.message}
+    M.busy=false;
+   }
+  }
+  await sleep(250);
+ }
+}
+$('mShotBtn').onclick=()=>{
+ const v=$('mVid');if(!M.stream||!v.videoWidth){$('mSt').textContent='카메라를 먼저 켜 주세요. 또는 위에서 사진을 선택하세요';return}
+ const c=document.createElement('canvas');c.width=v.videoWidth;c.height=v.videoHeight;c.getContext('2d').drawImage(v,0,0);mRun(c);
+};
+function gCamStop(){if(stream){stream.getTracks().forEach(t=>t.stop());stream=null;$('vid').style.display='none';$('camOff').style.display='block';$('camBtn').textContent='카메라 켜기';stopLive()}}
 
 /* ---- 실시간 대화: 일본어·영어·중국어 ↔ 한국어 (시작 버튼 하나) ---- */
 const LANGS={
@@ -854,7 +925,7 @@ const LANGS={
  zh:{name:'中文',badge:'ZH',sr:'zh-CN',g:'zh-CN',c:'zh',m:'zh-CN',hint:'开始对话后，对方的话会以中文显示在这里。',turn:'● 请说话',pend:'翻译中…'},
   vi:{name:'Tiếng Việt',badge:'VI',sr:'vi-VN',g:'vi',c:'vi',m:'vi',hint:'Khi cuộc trò chuyện bắt đầu, lời của đối phương sẽ hiển thị ở đây bằng tiếng Việt.',turn:'● Mời nói',pend:'Đang dịch…'}};
 const KO={name:'한국어',badge:'KO',sr:'ko-KR',g:'ko',c:'ko',m:'ko',hint:'대화를 시작하면 상대의 말이 여기에 한국어로 표시됩니다.',turn:'● 말하세요',pend:'번역 중…'};
-const CV={msgs:[],on:false,mode:'',turn:'ko',fl:'ja',rec:null,stream:null,ac:null,raf:0,speaking:false,stt:'',trE:''},TRC={};
+const CV={msgs:[],on:false,mode:'',turn:'ko',fl:'ja',rec:null,recs:{},stream:null,ac:null,raf:0,speaking:false,stt:'',trE:''},TRC={};
 const LG=side=>side==='ko'?KO:LANGS[CV.fl];
 function cvBuild(side,el){
  const S=LG(side);
@@ -906,10 +977,10 @@ async function cvSend(side,text){
 }
 const cvStatus=(k,t)=>{$('cv_st_'+k).textContent=t;$('cv_st_'+k).className='note'+(t?' on':'')};
 const cvInterim=(k,t)=>{$('cv_i_'+k).textContent=t};
-function cvAltStart(){
+function cvAltStart(note){
  const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
  if(!SR){alert('이 브라우저는 음성 인식을 지원하지 않습니다. Chrome이나 Edge를 사용하세요.');return cvStop()}
- CV.mode='alt';CV.turn='ko';CV.stt='브라우저 음성 인식(번갈아 말하기)';cvEng();
+ CV.mode='alt';CV.turn='ko';CV.stt='브라우저 음성 인식(번갈아 말하기)';cvEng();if(note)$('cv_eng').textContent=note+' · '+$('cv_eng').textContent;
  const run=()=>{
   if(!CV.on)return;
   if(CV.speaking){setTimeout(run,300);return}
@@ -922,6 +993,36 @@ function cvAltStart(){
   CV.rec=r;try{r.start()}catch(e){setTimeout(run,500)}
  };
  run();
+}
+/* 자동 인식(키 없이): 한국어·상대 언어 인식기를 동시에 켜고, 더 확실하게 알아들은 쪽을 고릅니다.
+   이 기기에서 두 인식기가 동시에 안 돌면 자동으로 「번갈아 말하기」로 바꿉니다. */
+function cvDualStart(){
+ const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+ if(!SR){alert('이 브라우저는 음성 인식을 지원하지 않습니다. Chrome이나 Edge를 사용하세요.');return cvStop()}
+ CV.mode='dual';CV.stt='브라우저 음성 인식(두 언어 동시 듣기)';cvEng();
+ cvStatus('ko','● 듣는 중');cvStatus('fl','● '+(CV.fl==='ja'?'聞いています':CV.fl==='zh'?'正在聆听':CV.fl==='vi'?'Đang nghe':'Listening'));
+ const cand=[];let timer=null,early=0;
+ const flush=()=>{timer=null;const c=cand.splice(0).filter(x=>x.t);if(!c.length)return;
+  c.sort((a,b)=>(b.conf-a.conf)||(b.t.length-a.t.length));const w=c[0];cvInterim('ko','');cvInterim('fl','');
+  if(c.length===1||w.conf>=0.3)cvSend(w.side,w.t)};
+ const push=(side,t,conf)=>{if(CV.speaking)return;cand.push({side,t:(t||'').trim(),conf:conf||0});if(timer)clearTimeout(timer);timer=setTimeout(flush,1100)};
+ const mk=side=>{
+  const r=new SR();r.lang=LG(side).sr;r.interimResults=true;r.continuous=true;let started=0,got=false;
+  r.onstart=()=>{started=Date.now();got=false};
+  r.onresult=e=>{got=true;for(let i=e.resultIndex;i<e.results.length;i++){const x=e.results[i];if(x.isFinal)push(side,x[0].transcript,x[0].confidence);else cvInterim(side,x[0].transcript)}};
+  r.onerror=e=>{if(e.error==='not-allowed'||e.error==='service-not-allowed'){alert('마이크 권한이 막혀 있습니다. 허용한 뒤 다시 시작하세요.');cvStop()}};
+  r.onend=()=>{
+   if(!CV.on||CV.mode!=='dual')return;
+   if(Date.now()-started<800&&!got)early++;else early=0;
+   if(early>=4){cvDualFallback();return}
+   setTimeout(()=>{if(CV.on&&CV.mode==='dual'){try{r.start()}catch(e){}}},150)};
+  CV.recs[side]=r;return r;
+ };
+ ['ko','fl'].forEach((s,i)=>setTimeout(()=>{if(CV.on&&CV.mode==='dual'){try{mk(s).start()}catch(e){}}},i*250));
+}
+function cvDualFallback(){
+ Object.values(CV.recs).forEach(r=>{try{r.abort()}catch(e){}});CV.recs={};CV.mode='';
+ cvAltStart('이 기기는 두 언어를 동시에 듣지 못해 「번갈아 말하기」로 바꿨습니다');
 }
 async function cvCloudStart(){
  CV.mode='cloud';CV.stt='Google 음성 인식(언어 자동 감지)';cvEng();
@@ -960,6 +1061,7 @@ async function cvCloudRecognize(blob,mime){
 function cvStop(){
  CV.on=false;cancelAnimationFrame(CV.raf);
  if(CV.rec){try{CV.rec.abort()}catch(e){}CV.rec=null}
+ Object.values(CV.recs||{}).forEach(r=>{try{r.abort()}catch(e){}});CV.recs={};
  if(CV.stream){CV.stream.getTracks().forEach(t=>t.stop());CV.stream=null}
  if(CV.ac){try{CV.ac.close()}catch(e){}CV.ac=null}
  try{speechSynthesis.cancel()}catch(e){}
@@ -969,13 +1071,17 @@ function cvStop(){
 $('cv_go').onclick=()=>{
  if(CV.on)return cvStop();
  CV.on=true;$('cv_go').textContent='대화 중지';$('cv_go').classList.add('d');
- apiKey?cvCloudStart():cvAltStart();
+ const md=$('cv_mode').value;
+ if(md==='alt')cvAltStart();else if(apiKey)cvCloudStart();else cvDualStart();
 };
+$('cv_key').value=apiKey;
+$('cv_keySave').onclick=()=>{apiKey=$('cv_key').value.trim();localStorage.setItem('pj_key',apiKey);$('apiKey').value=apiKey;$('cv_eng').textContent=apiKey?'API 키를 저장했습니다. 이제 「자동 인식」이 말하는 언어를 스스로 구분합니다':'API 키를 지웠습니다'};
 $('cv_lang').onchange=e=>{if(CV.on)cvStop();CV.fl=e.target.value;CV.msgs=[];cvReset();$('cv_eng').textContent='상대 언어를 '+LANGS[CV.fl].name+'로 바꿨습니다'};
 $('cv_flip').onclick=()=>{const f=$('cvTop').classList.toggle('flip');$('cv_flip').textContent='위쪽 뒤집기 '+(f?'켬':'끔');$('cv_flip').classList.toggle('on',f)};
 $('cv_clr').onclick=()=>{CV.msgs=[];cvRender()};
 
 /* ---- 면세 환급 (J-TAX FREE): 모든 데이터는 이 폰의 브라우저 안에만 저장됩니다 ---- */
+let tBusy=false;
 const TXS=[['reg','구매정보 등록'],['chk','환급 확인 필요'],['app','환급 신청'],['cus','세관 확인 완료'],['done','환급 완료']],TXL=Object.fromEntries(TXS);
 let TX=JSON.parse(localStorage.getItem('jt_db')||'[]'),TXF='all',TXD={},txStream=null,txRaf=0;
 const txSave=()=>localStorage.setItem('jt_db',JSON.stringify(TX));
@@ -1149,8 +1255,8 @@ function parseReceipt(text){
 }
 $('txRcFile').onchange=async e=>{
  const file=e.target.files[0];if(!file)return;
- if(busy){$('txRcSt').textContent='다른 인식이 진행 중입니다';return}
- busy=true;
+ if(tBusy){$('txRcSt').textContent='다른 인식이 진행 중입니다';return}
+ tBusy=true;
  try{
   if(typeof Tesseract==='undefined')throw new Error('OCR 라이브러리를 불러오지 못했습니다. 인터넷 연결을 확인하세요');
   $('txRcSt').textContent='영수증을 읽는 중입니다 (처음에는 일본어 데이터를 받느라 오래 걸립니다)';
@@ -1160,7 +1266,7 @@ $('txRcFile').onchange=async e=>{
   $('txRcSt').textContent='완료 (신뢰도 '+Math.round(r.data.confidence)+'%): 아래 입력칸을 확인하고 고쳐 주세요'+(f.amount?'':' · 금액을 찾지 못했습니다');
   $('tx_store').scrollIntoView({behavior:'smooth',block:'center'});
  }catch(err){$('txRcSt').textContent='오류: '+err.message}
- busy=false;
+ tBusy=false;
 };
 
 /* 여권 MRZ 판독 (ICAO 여권 하단 44자 2줄) */
@@ -1197,8 +1303,8 @@ function pWarn(ok){
 }
 $('pFile').onchange=async e=>{
  const file=e.target.files[0];if(!file)return;
- if(busy){$('pSt').textContent='다른 인식이 진행 중입니다';return}
- busy=true;
+ if(tBusy){$('pSt').textContent='다른 인식이 진행 중입니다';return}
+ tBusy=true;
  try{
   if(typeof Tesseract==='undefined')throw new Error('OCR 라이브러리를 불러오지 못했습니다. 인터넷 연결을 확인하세요');
   $('pSt').textContent='여권을 읽는 중입니다 (처음에는 데이터를 받느라 오래 걸립니다)';
@@ -1211,7 +1317,7 @@ $('pFile').onchange=async e=>{
   if(m){pFill(m);$('pSt').textContent='읽었습니다. 아래 값을 여권과 대조해 확인·수정하세요'}
   else $('pSt').textContent='하단 문자열 2줄을 찾지 못했습니다. 하단 2줄이 크게 나오게 다시 찍거나 직접 입력하세요';
  }catch(err){$('pSt').textContent='오류: '+err.message}
- busy=false;
+ tBusy=false;
 };
 ['p_exp'].forEach(id=>$(id).onchange=()=>pWarn(null));
 
@@ -1272,7 +1378,8 @@ function showTab(i){
 }
 document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{gameTab=+b.dataset.t;showTab(gameTab);render();window.scrollTo(0,0)});
 function go(pg,fromPop){
- if(pg!=='game'&&AUTO.on)$('autoBtn').click();
+ if(pg!=='game'){if(AUTO.on)$('autoBtn').click();gCamStop()}
+ if(pg!=='food')mCamStop();
  if(pg!=='chat'&&CV.on)cvStop();
  document.body.dataset.page=pg;$('backBtn').style.display=pg==='home'?'none':'grid';$('hSub').textContent=PG[pg];
  showTab(pg==='game'?gameTab:pg==='chat'?8:pg==='food'?7:pg==='tax'?9:-1);if(pg!=='tax')txCamStop();if(pg==='tax')txPane('ledger');
